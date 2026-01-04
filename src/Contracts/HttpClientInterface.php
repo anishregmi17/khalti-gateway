@@ -1,0 +1,12 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Anish\Khalti\Contracts;
+
+interface HttpClientInterface
+{
+    public function get(string $url, array $payload = [], array $headers = []);
+    public function post(string $url, array $payload = [], array $headers = []);
+}
+

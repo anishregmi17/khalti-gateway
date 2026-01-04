@@ -1,0 +1,113 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Anish\Khalti;
+
+use Anish\Khalti\Contracts\BasePaymentGateway;
+use Anish\Khalti\DTOs\KhaltiPaymentResponseDTO;
+use Anish\Khalti\DTOs\KhaltiRequestDTO;
+use Anish\Khalti\DTOs\KhaltiVerifyResponseDTO;
+use Anish\Khalti\Exceptions\InvalidPayloadException;
+use Anish\Khalti\Http\CurlHttpClient;
+use Anish\Khalti\Validators\KhaltiRefund;
+
+final class Khalti extends BasePaymentGateway
+{
+    private readonly string $environment;
+    private readonly string $secretKey;
+    private readonly array $headers;
+
+    public const BASE_URLS = [
+        'live' => [
+            'url' => 'https://khalti.com/api/',
+        ],
+        'test' => [
+            'url' => 'https://dev.khalti.com/api/',
+        ],
+    ];
+
+    /**
+     * @throws InvalidPayloadException
+     */
+    public function __construct(string $secretKey, string $environment = 'test')
+    {
+        parent::__construct(new CurlHttpClient());
+
+        if (!in_array($environment, ['live', 'test'])) {
+            throw new InvalidPayloadException('Environment must be either Live or Test');
+        }
+
+        if (empty($secretKey)) {
+            throw new InvalidPayloadException('Secret Key is required');
+        }
+
+        $this->environment = $environment;
+        $this->secretKey = $secretKey;
+        $this->headers = [
+            'Authorization: key ' . $this->secretKey,
+        ];
+    }
+
+    /**
+     * @throws InvalidPayloadException
+     */
+    public function payment(array $data): KhaltiPaymentResponseDTO
+    {
+        $url = self::BASE_URLS[$this->environment]['url'] . 'v2/epayment/initiate/';
+        $dto = KhaltiRequestDTO::fromArray($data);
+
+        $response = $this->httpClient->post($url, $dto->toArray(), $this->headers);
+
+        return new KhaltiPaymentResponseDTO($response);
+    }
+
+    /**
+     * @throws InvalidPayloadException
+     */
+    public function verify(array $data): KhaltiVerifyResponseDTO
+    {
+        $url = self::BASE_URLS[$this->environment]['url'] . 'v2/epayment/lookup/';
+
+        if (!isset($data['pidx'])) {
+            throw new InvalidPayloadException('Pidx is required');
+        }
+
+        $response = $this->httpClient->post($url, $data, $this->headers);
+
+        return new KhaltiVerifyResponseDTO($response);
+    }
+
+    /**
+     * @throws InvalidPayloadException
+     */
+    public function refund(array $data)
+    {
+        KhaltiRefund::validate($data);
+        $transactionId = $data['transaction_id'];
+
+        $url = self::BASE_URLS[$this->environment]['url'] . "merchant-transaction/{$transactionId}/refund/";
+
+        $payload = array_filter([
+            'amount' => $data['amount'] ?? null,
+            'mobile' => $data['mobile'] ?? null,
+        ], fn($value) => $value !== null);
+
+        return $this->httpClient->post($url, $payload, $this->headers);
+    }
+
+    /**
+     * @throws InvalidPayloadException
+     */
+    public function getBankList(string $paymentType = 'ebanking')
+    {
+        if (!in_array($paymentType, ['ebanking', 'mobilecheckout'])) {
+            throw new InvalidPayloadException('Payment Type must be ebanking or mobilecheckout');
+        }
+
+        $url = self::BASE_URLS['live']['url'] . 'v5/bank/?payment_type=' . $paymentType;
+
+        return $this->httpClient->get($url);
+    }
+}
+
